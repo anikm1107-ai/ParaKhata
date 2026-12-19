@@ -65,27 +65,8 @@ All Geniffy calls live on the backend server. `GENIFFY_API_KEY` never reaches th
 
 ---
 
-## Running locally (Windows PowerShell)
 
-### 1. Frontend
-
-```powershell
-Copy-Item .env.example .env.local
-npm install
-npm run dev
-```
-Open http://localhost:3000.
-
-### 2. Backend
-
-```powershell
-cd backend
-pip install -r requirements.txt
-uvicorn main:app --reload --port 8000
-```
-Open http://localhost:8000/docs for the FastAPI Swagger UI.
-
-### 3. Environment variables
+### 2. Environment variables
 
 **Frontend `.env.local`**
 ```env
