@@ -8,21 +8,24 @@ A working digital khata that turns a customer's WhatsApp message into an order, 
 
 ## System Architecture
 
+## System Architecture
+
 ```mermaid
 flowchart TD
-    U[Customer / Shop Owner] --> F[ParaKhata Frontend<br/>Next.js · TypeScript · Tailwind CSS]
-    F -->|HTTPS requests| B[FastAPI Backend<br/>Python]
+    U["Customer / Shop Owner"] --> F["ParaKhata Frontend (Next.js, TypeScript, Tailwind CSS)"]
+    F -->|HTTPS requests| B["FastAPI Backend (Python)"]
     B -->|Validated JSON| F
 
-    B -->|Sign up / Sign in| A[Supabase Auth]
+    B -->|Sign up / Sign in| A["Supabase Auth"]
     A -->|Verify user token| B
-    B -->|Read / write profiles, customers| DB[(Supabase PostgreSQL)]
-    B -->|briefing · remember · correct · context · forget| G[Geniffy Memory Layer]
-    B -->|Prompt + recalled memory| L[Gemini API]
 
-    G -->|Per-customer isolated spaces<br/>shop_{shopId}_cust_{customerId}| B
+    B -->|Read / write profiles, customers| DB[("Supabase PostgreSQL")]
+    B -->|briefing, remember, correct, context, forget| G["Geniffy Memory Layer"]
+    B -->|Prompt + recalled memory| L["Gemini API"]
+
+    G -->|Per-customer isolated spaces: shop-shopId-cust-customerId| B
     L -->|Structured order JSON| B
-    DB -->|Customer dues & catalog| B
+    DB -->|Customer dues and catalog| B
 ```
 
 ---
