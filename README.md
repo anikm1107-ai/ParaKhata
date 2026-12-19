@@ -6,7 +6,7 @@ A working digital khata that turns a customer's WhatsApp message into an order, 
 
 ---
 
-## System Architecture
+
 
 ## System Architecture
 
