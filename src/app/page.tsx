@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -46,9 +46,55 @@ export default function OrderDeskPage() {
   const [listening, setListening] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // WhatsApp customer-confirmed bubbles
+  const [confirmedMemories, setConfirmedMemories] = useState<string[]>([]);
+
+  const API_BASE =
+    process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
+  const SHOP_ID = process.env.NEXT_PUBLIC_SHOP_ID || "shop_matara_kirana";
+
   const activeCustomer =
     customers.find((c) => c.id === selectedCustomerId) || customers[0];
-  const customerMessages = messages.filter((m) => m.customerId === activeCustomer.id);
+  const customerMessages = messages.filter(
+    (m) => m.customerId === activeCustomer.id
+  );
+
+  // Load "Customer confirmed the bill..." memories from Geniffy for this customer
+  const loadConfirmedMemories = async (customerId: string) => {
+    if (!useLiveApi) return;
+    try {
+      const res = await fetch(
+        `${API_BASE}/api/memory/${customerId}?shopId=${SHOP_ID}`
+      );
+      if (!res.ok) return;
+      const data = await res.json();
+      const texts = (data.memories || [])
+        .filter(
+          (m: any) =>
+            m.labels?.type === "customer_confirmed" ||
+            m.category === "customer_confirmed" ||
+            (typeof m.text === "string" &&
+              m.text.includes("Customer confirmed"))
+        )
+        .map((m: any) =>
+          typeof m.text === "string" ? m.text : String(m.text)
+        );
+      setConfirmedMemories(texts);
+    } catch {
+      // ignore polling errors
+    }
+  };
+
+  useEffect(() => {
+    if (!activeCustomer) return;
+    loadConfirmedMemories(activeCustomer.id);
+    const id = setInterval(
+      () => loadConfirmedMemories(activeCustomer.id),
+      10000
+    );
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeCustomer?.id, useLiveApi]);
 
   const handleAnalyzeMessage = async (textOverride?: string) => {
     const text = (textOverride ?? inputText).trim();
@@ -94,7 +140,9 @@ export default function OrderDeskPage() {
       (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
 
     if (!SpeechRecognition) {
-      setErrorMsg("Voice notes require Chrome/Edge Web Speech API. Type or use a quick prompt.");
+      setErrorMsg(
+        "Voice notes require Chrome/Edge Web Speech API. Type or use a quick prompt."
+      );
       return;
     }
 
@@ -103,7 +151,9 @@ export default function OrderDeskPage() {
     recognition.lang = activeCustomer.language === "bn" ? "bn-IN" : "en-IN";
     recognition.interimResults = false;
     setListening(true);
-    recognition.onresult = (event: { results: { [k: number]: { [k: number]: { transcript: string } } } }) => {
+    recognition.onresult = (event: {
+      results: { [k: number]: { [k: number]: { transcript: string } } };
+    }) => {
       const transcript = event.results[0][0].transcript;
       setInputText(transcript);
       setListening(false);
@@ -138,7 +188,10 @@ export default function OrderDeskPage() {
     ]);
   };
 
-  const draftTotal = draftItems.reduce((sum, it) => sum + Number(it.price || 0), 0);
+  const draftTotal = draftItems.reduce(
+    (sum, it) => sum + Number(it.price || 0),
+    0
+  );
   const hasUnlisted = draftItems.some((it) => it.priceSource === "unlisted");
 
   const handleConfirm = async () => {
@@ -162,6 +215,9 @@ export default function OrderDeskPage() {
     }
     setDraft(null);
     setDraftItems([]);
+
+    // Refresh confirmed memories after confirming (WhatsApp reply may arrive soon)
+    loadConfirmedMemories(activeCustomer.id);
   };
 
   return (
@@ -218,7 +274,9 @@ export default function OrderDeskPage() {
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-sm font-bold text-slate-900">{c.name}</span>
+                    <span className="text-sm font-bold text-slate-900">
+                      {c.name}
+                    </span>
                     {c.dueAmount > 0 ? (
                       <span className="rounded-full border border-amber-300/60 bg-amber-100/80 px-2 py-0.5 text-[11px] font-bold text-amber-950">
                         ₹{c.dueAmount} due
@@ -243,7 +301,9 @@ export default function OrderDeskPage() {
         <section className="glass-panel flex flex-col overflow-hidden rounded-3xl lg:col-span-5">
           <div className="flex items-center justify-between border-b border-white/60 bg-white/35 px-4 py-3 backdrop-blur-md">
             <div>
-              <h2 className="text-sm font-bold text-slate-900">{activeCustomer.name}</h2>
+              <h2 className="text-sm font-bold text-slate-900">
+                {activeCustomer.name}
+              </h2>
               <p className="text-xs text-slate-600">
                 {activeCustomer.phone} · {activeCustomer.lane}
               </p>
@@ -257,7 +317,9 @@ export default function OrderDeskPage() {
             {customerMessages.map((m) => (
               <div
                 key={m.id}
-                className={`flex ${m.sender === "customer" ? "justify-start" : "justify-end"}`}
+                className={`flex ${
+                  m.sender === "customer" ? "justify-start" : "justify-end"
+                }`}
               >
                 <div
                   className={`max-w-[85%] rounded-2xl border px-3.5 py-2.5 text-sm shadow-xs backdrop-blur-md ${
@@ -270,6 +332,15 @@ export default function OrderDeskPage() {
                   <p className="mt-1 text-right text-[10px] text-slate-500">
                     {m.timestamp}
                   </p>
+                </div>
+              </div>
+            ))}
+
+            {/* WhatsApp YES confirmation bubbles (from Geniffy customer_confirmed memories) */}
+            {confirmedMemories.map((text, idx) => (
+              <div key={`confirmed-${idx}`} className="flex justify-end">
+                <div className="max-w-[85%] rounded-2xl rounded-tr-xs border border-emerald-300/70 bg-emerald-50/85 px-3.5 py-2.5 text-sm text-emerald-950 shadow-xs backdrop-blur-md">
+                  <p>{text}</p>
                 </div>
               </div>
             ))}
@@ -312,7 +383,11 @@ export default function OrderDeskPage() {
               }`}
               title="Dictate Bengali or English voice note"
             >
-              {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+              {listening ? (
+                <MicOff className="h-4 w-4" />
+              ) : (
+                <Mic className="h-4 w-4" />
+              )}
             </button>
             <input
               type="text"
@@ -331,7 +406,9 @@ export default function OrderDeskPage() {
             </button>
           </form>
           {errorMsg && (
-            <p className="px-4 pb-3 text-xs font-medium text-red-700">{errorMsg}</p>
+            <p className="px-4 pb-3 text-xs font-medium text-red-700">
+              {errorMsg}
+            </p>
           )}
         </section>
 
@@ -357,8 +434,9 @@ export default function OrderDeskPage() {
               </p>
               <p className="mt-1 text-xs text-slate-600">
                 Click <strong>&quot;Demo: Same as last time&quot;</strong> to see{" "}
-                <code>briefing()</code> auto-fill {activeCustomer.name}&apos;s usual
-                items using your <strong>Rate Card</strong> prices and flag pending dues.
+                <code>briefing()</code> auto-fill {activeCustomer.name}&apos;s
+                usual items using your <strong>Rate Card</strong> prices and
+                flag pending dues.
               </p>
             </div>
           )}
@@ -429,7 +507,9 @@ export default function OrderDeskPage() {
                           </div>
                           <input
                             value={item.qty}
-                            onChange={(e) => handleQtyChange(idx, e.target.value)}
+                            onChange={(e) =>
+                              handleQtyChange(idx, e.target.value)
+                            }
                             className="glass-input col-span-3 rounded-lg px-2 py-1 text-xs font-medium"
                             title="Change quantity (auto-recalculates from Rate Card)"
                           />
@@ -439,7 +519,9 @@ export default function OrderDeskPage() {
                           <button
                             type="button"
                             onClick={() =>
-                              setDraftItems((prev) => prev.filter((_, i) => i !== idx))
+                              setDraftItems((prev) =>
+                                prev.filter((_, i) => i !== idx)
+                              )
                             }
                             className="col-span-1 flex justify-center text-slate-500 hover:text-red-600"
                           >
@@ -453,7 +535,9 @@ export default function OrderDeskPage() {
                     <div className="flex items-center gap-1.5 pt-1">
                       <select
                         value={selectedAddCatalogId}
-                        onChange={(e) => setSelectedAddCatalogId(e.target.value)}
+                        onChange={(e) =>
+                          setSelectedAddCatalogId(e.target.value)
+                        }
                         className="glass-input flex-1 rounded-xl px-2.5 py-1.5 text-xs font-medium"
                       >
                         {catalog
@@ -486,7 +570,9 @@ export default function OrderDeskPage() {
 
                   <div className="grid grid-cols-2 gap-2 pt-1">
                     <label className="text-xs">
-                      <span className="font-semibold text-slate-700">Paid Now (₹)</span>
+                      <span className="font-semibold text-slate-700">
+                        Paid Now (₹)
+                      </span>
                       <input
                         type="number"
                         value={paidNow}
@@ -495,7 +581,9 @@ export default function OrderDeskPage() {
                       />
                     </label>
                     <label className="text-xs">
-                      <span className="font-semibold text-slate-700">Delivery Slot</span>
+                      <span className="font-semibold text-slate-700">
+                        Delivery Slot
+                      </span>
                       <input
                         type="text"
                         value={deliverySlot}
@@ -512,7 +600,9 @@ export default function OrderDeskPage() {
                     <span>
                       New Khata Due:{" "}
                       <strong className="text-amber-900">
-                        ₹{activeCustomer.dueAmount + Math.max(0, draftTotal - paidNow)}
+                        ₹
+                        {activeCustomer.dueAmount +
+                          Math.max(0, draftTotal - paidNow)}
                       </strong>
                     </span>
                   </div>
@@ -523,7 +613,9 @@ export default function OrderDeskPage() {
                     Payment Detected (will call Geniffy correct())
                   </p>
                   <label className="block text-xs">
-                    <span className="text-emerald-900">Amount Received (₹)</span>
+                    <span className="text-emerald-900">
+                      Amount Received (₹)
+                    </span>
                     <input
                       type="number"
                       value={paidNow}
