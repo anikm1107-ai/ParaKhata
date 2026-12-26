@@ -39,7 +39,7 @@ export default function RateCardPage() {
 
   // Inline edit state
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editPrice, setEditPrice] = useState<number>(0);
+  const [editPrice, setEditPrice] = useState<string>("");
   const [editUnit, setEditUnit] = useState<CatalogItem["unit"]>("kg");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -266,7 +266,7 @@ export default function RateCardPage() {
                               type="number"
                               min="1"
                               value={editPrice}
-                              onChange={(e) => setEditPrice(Number(e.target.value))}
+                              onChange={(e) => setEditPrice(e.target.value)}
                               className="glass-input w-20 rounded-lg px-2 py-1 text-right text-xs font-bold"
                             />
                             <select
@@ -317,20 +317,17 @@ export default function RateCardPage() {
                             <button
                               type="button"
                               onClick={async () => {
-                                if (!Number.isFinite(editPrice) || editPrice <= 0) {
+                                const parsed = Number(editPrice);
+                                if (!editPrice.trim() || !Number.isFinite(parsed) || parsed <= 0) {
                                   setErrorMsg("Rate must be greater than ₹0.");
                                   return;
                                 }
                                 setErrorMsg(null);
-                                try {
-                                  await updateCatalogItem(item.id, {
-                                    unitPrice: editPrice,
-                                    unit: editUnit,
-                                  });
-                                  setEditingId(null);
-                                } catch (err) {
-                                  setErrorMsg(err instanceof Error ? err.message : "Could not save rate.");
-                                }
+                                await updateCatalogItem(item.id, {
+                                  unitPrice: parsed,
+                                  unit: editUnit,
+                                });
+                                setEditingId(null);
                               }}
                               className="rounded-lg bg-emerald-700 p-1.5 text-white hover:bg-emerald-800"
                               title="Save rate"
@@ -351,8 +348,9 @@ export default function RateCardPage() {
                             <button
                               type="button"
                               onClick={() => {
+                                setErrorMsg(null);
                                 setEditingId(item.id);
-                                setEditPrice(item.unitPrice);
+                                setEditPrice(String(item.unitPrice));
                                 setEditUnit(item.unit);
                               }}
                               className="glass-subtle rounded-lg p-1.5 text-slate-700 hover:text-indigo-600"

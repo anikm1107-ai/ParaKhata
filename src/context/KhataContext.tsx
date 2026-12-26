@@ -149,29 +149,35 @@ export function KhataProvider({ children }: { children: React.ReactNode }) {
       ...item,
       id: `cat-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
     };
-    if (useLiveApi && backendConfigured) {
-      await syncCatalogItemRemote("POST", newItem);
-    }
     setCatalog((prev) => [newItem, ...prev]);
+    if (useLiveApi && backendConfigured) {
+      syncCatalogItemRemote("POST", newItem).catch((err) =>
+        console.warn("Catalog POST sync failed:", err)
+      );
+    }
   };
 
   const updateCatalogItem: KhataContextValue["updateCatalogItem"] = async (
     id,
     patch
   ) => {
-    if (useLiveApi && backendConfigured) {
-      await syncCatalogItemRemote("PATCH", patch, id);
-    }
     setCatalog((prev) =>
       prev.map((item) => (item.id === id ? { ...item, ...patch } : item))
     );
+    if (useLiveApi && backendConfigured) {
+      syncCatalogItemRemote("PATCH", patch, id).catch((err) =>
+        console.warn("Catalog PATCH sync failed:", err)
+      );
+    }
   };
 
   const deleteCatalogItem: KhataContextValue["deleteCatalogItem"] = async (id) => {
-    if (useLiveApi && backendConfigured) {
-      await syncCatalogItemRemote("DELETE", undefined, id);
-    }
     setCatalog((prev) => prev.filter((item) => item.id !== id));
+    if (useLiveApi && backendConfigured) {
+      syncCatalogItemRemote("DELETE", undefined, id).catch((err) =>
+        console.warn("Catalog DELETE sync failed:", err)
+      );
+    }
   };
 
   const addMessage: KhataContextValue["addMessage"] = (msg) => {
