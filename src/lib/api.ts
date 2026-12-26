@@ -240,6 +240,8 @@ export async function draftOrderFromMessage(
   const dueMsg =
     customer.dueAmount > 0
       ? `Previous due of ₹${customer.dueAmount} flagged from memory.`
+      : (customer.advanceAmount ?? 0) > 0
+      ? `Advance credit of ₹${customer.advanceAmount} available to adjust.`
       : "No pending dues.";
 
   return {
@@ -260,6 +262,9 @@ export async function confirmOrderRemote(payload: {
   items: OrderItem[];
   total: number;
   paidAmount: number;
+  advanceApplied?: number;
+  newDue?: number;
+  newAdvance?: number;
   promisedDate?: string;
 }): Promise<void> {
   if (!hasConfiguredBackend()) return;
@@ -274,6 +279,8 @@ export async function recordPaymentRemote(payload: {
   amount: number;
   method: string;
   note: string;
+  newDue?: number;
+  newAdvance?: number;
 }): Promise<void> {
   if (!hasConfiguredBackend()) return;
   await apiFetch("/api/payments", {
