@@ -59,7 +59,6 @@ export default function OrderDeskPage() {
     (m) => m.customerId === activeCustomer.id
   );
 
-  // Load "Customer confirmed the bill..." memories from Geniffy for this customer
   const loadConfirmedMemories = async (customerId: string) => {
     if (!useLiveApi) return;
     try {
@@ -237,17 +236,12 @@ export default function OrderDeskPage() {
       }
       setDraft(null);
       setDraftItems([]);
+
+      // Refresh confirmed memories after confirming (WhatsApp reply may arrive soon)
+      loadConfirmedMemories(activeCustomer.id);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Could not save changes.");
     }
-<<<<<<< HEAD
-    setDraft(null);
-    setDraftItems([]);
-
-    // Refresh confirmed memories after confirming (WhatsApp reply may arrive soon)
-    loadConfirmedMemories(activeCustomer.id);
-=======
->>>>>>> aaf5c33639ecd6fe5692870039864a8acae4bd25
   };
 
   return (
@@ -371,7 +365,7 @@ export default function OrderDeskPage() {
               </div>
             ))}
 
-            {/* WhatsApp YES confirmation bubbles (from Geniffy customer_confirmed memories) */}
+            {/* WhatsApp YES confirmation bubbles */}
             {confirmedMemories.map((text, idx) => (
               <div key={`confirmed-${idx}`} className="flex justify-end">
                 <div className="max-w-[85%] rounded-2xl rounded-tr-xs border border-emerald-300/70 bg-emerald-50/85 px-3.5 py-2.5 text-sm text-emerald-950 shadow-xs backdrop-blur-md">
@@ -578,7 +572,6 @@ export default function OrderDeskPage() {
                       </div>
                     ))}
 
-                    {/* Add another item strictly from shopkeeper's Rate Card */}
                     <div className="flex items-center gap-1.5 pt-1">
                       <select
                         value={selectedAddCatalogId}
@@ -641,20 +634,6 @@ export default function OrderDeskPage() {
                     </label>
                   </div>
 
-<<<<<<< HEAD
-                  <div className="glass-subtle flex items-center justify-between rounded-xl px-3 py-2 text-xs">
-                    <span>
-                      Order Total: <strong>₹{draftTotal}</strong>
-                    </span>
-                    <span>
-                      New Khata Due:{" "}
-                      <strong className="text-amber-900">
-                        ₹
-                        {activeCustomer.dueAmount +
-                          Math.max(0, draftTotal - paidNow)}
-                      </strong>
-                    </span>
-=======
                   <div className="glass-subtle space-y-1 rounded-xl px-3 py-2 text-xs">
                     <div className="flex items-center justify-between">
                       <span>
@@ -686,7 +665,6 @@ export default function OrderDeskPage() {
                         </span>
                       )}
                     </div>
->>>>>>> aaf5c33639ecd6fe5692870039864a8acae4bd25
                   </div>
                 </>
               ) : (

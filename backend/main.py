@@ -1,23 +1,19 @@
 from dotenv import load_dotenv
 load_dotenv()
 
-<<<<<<< HEAD
 import os
 from datetime import date, datetime, timezone
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from memory import recall, remember, correct, context_for_inspector, forget_customer
 from llm import draft_order, validate_and_reprice
-from database import get_customers, get_customer_phone, find_customer_by_phone
-=======
-from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
-from memory import recall, remember, correct, context_for_inspector, forget_customer
-from llm import draft_order
-from database import get_customers, update_customer_balance
->>>>>>> aaf5c33639ecd6fe5692870039864a8acae4bd25
+from database import (
+    get_customers,
+    get_customer_phone,
+    find_customer_by_phone,
+    update_customer_balance,
+)
 
 app = FastAPI()
 
@@ -31,12 +27,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-<<<<<<< HEAD
 VERIFY_TOKEN = os.environ.get("WHATSAPP_VERIFY_TOKEN", "parakhata_verify")
 DEFAULT_SHOP_ID = "shop_matara_kirana"
 
-=======
->>>>>>> aaf5c33639ecd6fe5692870039864a8acae4bd25
 
 class DraftRequest(BaseModel):
     shopId: str
@@ -61,9 +54,9 @@ def confirm(body: dict):
     shop_id = body["shopId"]
     customer_id = body["customerId"]
     items = body.get("items") or []
-<<<<<<< HEAD
     catalog = body.get("catalog") or []
-    paid = body.get("paidAmount") or 0
+    paid = max(0, body.get("paidAmount") or 0)
+    advance_applied = max(0, body.get("advanceApplied") or 0)
 
     # Re-validate against the Rate Card — never trust a price sent by the client
     if catalog:
@@ -72,20 +65,12 @@ def confirm(body: dict):
         repriced, discrepancies = items, []
 
     total = sum(i.get("price", 0) for i in repriced)
-    due = max(total - paid, 0)
-=======
-    total = body.get("total")
-    if total is None:
-        total = sum(i.get("price", 0) for i in items)
-    paid = max(0, body.get("paidAmount") or 0)
-    advance_applied = max(0, body.get("advanceApplied") or 0)
     net_bill = max(total - advance_applied, 0)
     due_added = max(net_bill - paid, 0)
     new_due = body.get("newDue")
     if new_due is None:
         new_due = due_added
     new_advance = max(0, body.get("newAdvance") or 0)
->>>>>>> aaf5c33639ecd6fe5692870039864a8acae4bd25
 
     timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
@@ -96,11 +81,12 @@ def confirm(body: dict):
 
     advance_part = f" Advance adjusted: ₹{advance_applied}." if advance_applied > 0 else ""
     extra_adv_part = f" Advance balance: ₹{new_advance}." if new_advance > 0 else ""
+
     summary = (
-<<<<<<< HEAD
         f"[v1] Bill confirmed on {timestamp}. "
         f"Items: {item_text}. "
-        f"Total ₹{total}. Paid ₹{paid}. Due ₹{due}. "
+        f"Total ₹{total}.{advance_part} "
+        f"Paid ₹{paid}. ₹{due_added} added to khata (total due: ₹{new_due}).{extra_adv_part} "
         f"Priced strictly from Rate Card."
     )
     remember(shop_id, customer_id, summary, labels={
@@ -109,22 +95,26 @@ def confirm(body: dict):
         "timestamp": timestamp,
     })
 
+    persisted = update_customer_balance(shop_id, customer_id, new_due, new_advance)
+
     # Send the bill summary to the customer via WhatsApp (if phone exists)
     phone = get_customer_phone(shop_id, customer_id)
     if phone:
         try:
             from whatsapp import send_bill_summary
-            send_bill_summary(phone, item_text, total, paid, due)
+            send_bill_summary(phone, item_text, total, paid, new_due)
         except Exception as e:
             print(f"[whatsapp] send failed: {e}")
 
     return {
         "ok": True,
-        "newDue": due,
+        "newDue": new_due,
+        "newAdvance": new_advance,
         "total": total,
         "version": 1,
         "timestamp": timestamp,
         "priceDiscrepancies": discrepancies,
+        "persisted": persisted,
     }
 
 
@@ -135,10 +125,10 @@ def amend_order(customer_id: str, body: dict):
     Calls Geniffy correct() so the earlier note stays in history.
     """
     shop_id = body["shopId"]
-    memory_id = body.get("memoryId")        # memory ID of the previous version (optional)
+    memory_id = body.get("memoryId")
     new_items = body.get("items") or []
     catalog = body.get("catalog") or []
-    paid = body.get("paidAmount") or 0
+    paid = max(0, body.get("paidAmount") or 0)
     version = int(body.get("version", 2))
     reason = body.get("reason", "Bill amended")
 
@@ -167,7 +157,6 @@ def amend_order(customer_id: str, body: dict):
         except Exception as e:
             print(f"[amend] correct failed: {e}")
 
-    # Also record an explicit version entry so the trail is clear in the Memory Inspector
     remember(shop_id, customer_id, new_text, labels={
         "type": "order_amended",
         "version": str(version),
@@ -191,24 +180,10 @@ def customer_confirm(body: dict):
     total = body.get("total", 0)
     remember(
         shop_id, customer_id,
-        f"Customer confirmed the bill of ₹{total} via WhatsApp on {body.get('date', '')}.",
+        f"✅ Customer confirmed the bill of ₹{total} via WhatsApp on {body.get('date', '')}.",
         labels={"type": "customer_confirmed"}
     )
     return {"ok": True}
-=======
-        f"Ordered {item_text}. Total ₹{total}.{advance_part} "
-        f"Paid ₹{paid}. ₹{due_added} added to khata (total due: ₹{new_due}).{extra_adv_part}"
-    )
-    remember(shop_id, customer_id, summary, labels={"type": "order_confirmed"})
-    persisted = update_customer_balance(shop_id, customer_id, new_due, new_advance)
-
-    return {
-        "ok": True,
-        "newDue": new_due,
-        "newAdvance": new_advance,
-        "persisted": persisted,
-    }
->>>>>>> aaf5c33639ecd6fe5692870039864a8acae4bd25
 
 
 @app.post("/api/payments")
@@ -246,7 +221,6 @@ def payment(body: dict):
         "newAdvance": new_advance,
         "persisted": persisted,
     }
-
 
 
 @app.get("/api/memory/{customer_id}")
@@ -298,7 +272,7 @@ async def whatsapp_receive(request: Request):
                 remember(
                     DEFAULT_SHOP_ID,
                     customer["id"],
-                    f"Customer confirmed the bill via WhatsApp on {date.today()}.",
+                    f"✅ Customer confirmed the bill via WhatsApp on {date.today()}.",
                     labels={"type": "customer_confirmed"},
                 )
     except (KeyError, IndexError):
