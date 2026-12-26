@@ -7,7 +7,7 @@ import { buildReminderDraft } from "@/lib/api";
 import { Customer, LanguageCode } from "@/types/khata";
 
 export default function KhataDuesPage() {
-  const { customers, recordPayment } = useKhata();
+  const { shopName, customers, recordPayment } = useKhata();
   const [selectedId, setSelectedId] = useState(customers[0]?.id || "");
   const [lang, setLang] = useState<LanguageCode>("bn");
   const [copied, setCopied] = useState(false);
@@ -22,7 +22,7 @@ export default function KhataDuesPage() {
   const selectedCustomer =
     customers.find((c) => c.id === selectedId) || customers[0];
   const draftText = selectedCustomer
-    ? buildReminderDraft(selectedCustomer, lang)
+    ? buildReminderDraft(selectedCustomer, lang, shopName)
     : "";
 
   const handleCopy = async () => {

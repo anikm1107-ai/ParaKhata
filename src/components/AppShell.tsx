@@ -12,7 +12,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { useKhata } from "@/context/KhataContext";
-import { SHOP_NAME, SHOP_SUBTITLE } from "@/lib/mockData";
+import { SHOP_SUBTITLE } from "@/lib/mockData";
 import { AuthButton } from "@/components/AuthButton";
 
 const NAV_ITEMS = [
@@ -25,8 +25,14 @@ const NAV_ITEMS = [
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { customers, useLiveApi, setUseLiveApi, backendConfigured, resetDemoData } =
-    useKhata();
+  const {
+    shopName,
+    customers,
+    useLiveApi,
+    setUseLiveApi,
+    backendConfigured,
+    resetDemoData,
+  } = useKhata();
 
   const totalDue = customers.reduce((sum, c) => sum + c.dueAmount, 0);
 
@@ -59,7 +65,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </span>
               </div>
               <p className="text-xs text-slate-600">
-                {SHOP_NAME} · {SHOP_SUBTITLE}
+                {shopName} · {SHOP_SUBTITLE}
               </p>
             </div>
           </div>

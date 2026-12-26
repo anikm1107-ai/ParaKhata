@@ -5,7 +5,7 @@ import {
   OrderDraft,
   OrderItem,
 } from "@/types/khata";
-import { SHOP_ID } from "./mockData";
+import { SHOP_ID, SHOP_NAME } from "./mockData";
 
 export const API_BASE_URL = (process.env.NEXT_PUBLIC_API_BASE_URL || "").replace(/\/$/, "");
 
@@ -323,14 +323,16 @@ export async function forgetCustomerRemote(customerId: string): Promise<void> {
 
 export function buildReminderDraft(
   customer: Customer,
-  lang: "en" | "bn" | "banglish"
+  lang: "en" | "bn" | "banglish",
+  shopName?: string
 ): string {
   const amt = customer.dueAmount;
+  const displayShop = shopName?.trim() || SHOP_NAME;
   if (lang === "bn") {
-    return `নমস্কার ${customer.name}, মা তারা কিরানা থেকে বলছি। আপনার ${customer.lastOrderDate}-এর অর্ডারের ₹${amt} বাকি আছে। সুবিধা মতো UPI বা ক্যাশে পরিশোধ করে দিলে খুব উপকার হয়। ধন্যবাদ!`;
+    return `নমস্কার ${customer.name}, ${displayShop} থেকে বলছি। আপনার ${customer.lastOrderDate}-এর অর্ডারের ₹${amt} বাকি আছে। সুবিধা মতো UPI বা ক্যাশে পরিশোধ করে দিলে খুব উপকার হয়। ধন্যবাদ!`;
   }
   if (lang === "banglish") {
-    return `Nomoshkar ${customer.name}, Ma Tara Kirana theke bolchi. Apnar ${customer.lastOrderDate} er order er ₹${amt} baki ache. Subidha moto UPI ba cash e diye dile khub bhalo hoy. Dhonyobad!`;
+    return `Nomoshkar ${customer.name}, ${displayShop} theke bolchi. Apnar ${customer.lastOrderDate} er order er ₹${amt} baki ache. Subidha moto UPI ba cash e diye dile khub bhalo hoy. Dhonyobad!`;
   }
-  return `Hello ${customer.name}, greetings from Ma Tara Kirana. Just a gentle reminder that ₹${amt} is pending on your khata from your ${customer.lastOrderDate} order. You can clear it via UPI or cash on your next delivery. Thank you!`;
+  return `Hello ${customer.name}, greetings from ${displayShop}. Just a gentle reminder that ₹${amt} is pending on your khata from your ${customer.lastOrderDate} order. You can clear it via UPI or cash on your next delivery. Thank you!`;
 }

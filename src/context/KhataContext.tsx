@@ -1,6 +1,8 @@
 "use client";
 
-import React, { createContext, useContext, useState } from "react";
+import React, { createContext, useContext, useEffect, useState } from "react";
+import type { AuthChangeEvent, Session, User } from "@supabase/supabase-js";
+import { createClient } from "@/lib/supabase/client";
 import {
   CatalogItem,
   ChatMessage,
@@ -15,6 +17,7 @@ import {
   INITIAL_DELIVERIES,
   INITIAL_MEMORIES,
   INITIAL_MESSAGES,
+  SHOP_NAME,
 } from "@/lib/mockData";
 import {
   confirmOrderRemote,
@@ -26,6 +29,7 @@ import {
 } from "@/lib/api";
 
 interface KhataContextValue {
+  shopName: string;
   catalog: CatalogItem[];
   customers: Customer[];
   messages: ChatMessage[];
@@ -74,8 +78,26 @@ function todayISO(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+function resolveShopName(user: User | null): string {
+  const meta = user?.user_metadata as Record<string, unknown> | undefined;
+  const fromShop =
+    typeof meta?.shop_name === "string" ? meta.shop_name.trim() : "";
+  if (fromShop) return fromShop;
+
+  const fromFullName =
+    typeof meta?.full_name === "string" ? meta.full_name.trim() : "";
+  if (fromFullName) return fromFullName;
+
+  const fromEmail =
+    typeof user?.email === "string" ? user.email.split("@")[0].trim() : "";
+  if (fromEmail) return fromEmail;
+
+  return SHOP_NAME;
+}
+
 export function KhataProvider({ children }: { children: React.ReactNode }) {
   const backendConfigured = hasConfiguredBackend();
+  const [shopName, setShopName] = useState<string>(SHOP_NAME);
   const [useLiveApi, setUseLiveApi] = useState<boolean>(backendConfigured);
   const [catalog, setCatalog] = useState<CatalogItem[]>(INITIAL_CATALOG);
   const [customers, setCustomers] = useState<Customer[]>(INITIAL_CUSTOMERS);
@@ -85,6 +107,38 @@ export function KhataProvider({ children }: { children: React.ReactNode }) {
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>(
     INITIAL_CUSTOMERS[0].id
   );
+
+  useEffect(() => {
+    let active = true;
+    let unsubscribe: (() => void) | undefined;
+
+    try {
+      const supabase = createClient();
+
+      supabase.auth
+        .getUser()
+        .then(({ data }: { data: { user: User | null } }) => {
+          if (active) setShopName(resolveShopName(data.user));
+        })
+        .catch(() => {
+          if (active) setShopName(SHOP_NAME);
+        });
+
+      const { data: listener } = supabase.auth.onAuthStateChange(
+        (_event: AuthChangeEvent, session: Session | null) => {
+          if (active) setShopName(resolveShopName(session?.user ?? null));
+        }
+      );
+      unsubscribe = () => listener.subscription.unsubscribe();
+    } catch {
+      setShopName(SHOP_NAME);
+    }
+
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
+  }, []);
 
   const addCatalogItem: KhataContextValue["addCatalogItem"] = async (item) => {
     const newItem: CatalogItem = {
@@ -352,6 +406,7 @@ export function KhataProvider({ children }: { children: React.ReactNode }) {
   return (
     <KhataContext.Provider
       value={{
+        shopName,
         catalog,
         customers,
         messages,
