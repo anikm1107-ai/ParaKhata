@@ -41,6 +41,7 @@ export default function RateCardPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editPrice, setEditPrice] = useState<number>(0);
   const [editUnit, setEditUnit] = useState<CatalogItem["unit"]>("kg");
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const filtered = catalog.filter((item) => {
     const matchesCat = categoryFilter === "All" || item.category === categoryFilter;
@@ -62,18 +63,22 @@ export default function RateCardPage() {
       .map((s) => s.trim())
       .filter(Boolean);
 
-    await addCatalogItem({
-      name: name.trim(),
-      unit,
-      unitPrice: parsedPrice,
-      category,
-      aliases,
-      inStock: true,
-    });
-
-    setName("");
-    setUnitPrice("");
-    setAliasesInput("");
+    setErrorMsg(null);
+    try {
+      await addCatalogItem({
+        name: name.trim(),
+        unit,
+        unitPrice: parsedPrice,
+        category,
+        aliases,
+        inStock: true,
+      });
+      setName("");
+      setUnitPrice("");
+      setAliasesInput("");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Could not add item.");
+    }
   };
 
   return (
@@ -99,6 +104,12 @@ export default function RateCardPage() {
           </span>
         </div>
       </div>
+
+      {errorMsg && (
+        <div className="rounded-2xl border border-red-300/70 bg-red-100/70 px-4 py-2.5 text-xs font-semibold text-red-800">
+          {errorMsg}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* Left: Add New Item Form */}
@@ -283,9 +294,14 @@ export default function RateCardPage() {
                       <td className="py-3 pr-3 text-center">
                         <button
                           type="button"
-                          onClick={() =>
-                            updateCatalogItem(item.id, { inStock: !item.inStock })
-                          }
+                          onClick={async () => {
+                            setErrorMsg(null);
+                            try {
+                              await updateCatalogItem(item.id, { inStock: !item.inStock });
+                            } catch (err) {
+                              setErrorMsg(err instanceof Error ? err.message : "Could not update stock.");
+                            }
+                          }}
                           className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition ${
                             item.inStock
                               ? "border-emerald-300/70 bg-emerald-100/70 text-emerald-900"
@@ -301,11 +317,20 @@ export default function RateCardPage() {
                             <button
                               type="button"
                               onClick={async () => {
-                                await updateCatalogItem(item.id, {
-                                  unitPrice: editPrice,
-                                  unit: editUnit,
-                                });
-                                setEditingId(null);
+                                if (!Number.isFinite(editPrice) || editPrice <= 0) {
+                                  setErrorMsg("Rate must be greater than ₹0.");
+                                  return;
+                                }
+                                setErrorMsg(null);
+                                try {
+                                  await updateCatalogItem(item.id, {
+                                    unitPrice: editPrice,
+                                    unit: editUnit,
+                                  });
+                                  setEditingId(null);
+                                } catch (err) {
+                                  setErrorMsg(err instanceof Error ? err.message : "Could not save rate.");
+                                }
                               }}
                               className="rounded-lg bg-emerald-700 p-1.5 text-white hover:bg-emerald-800"
                               title="Save rate"
@@ -337,7 +362,14 @@ export default function RateCardPage() {
                             </button>
                             <button
                               type="button"
-                              onClick={() => deleteCatalogItem(item.id)}
+                              onClick={async () => {
+                                setErrorMsg(null);
+                                try {
+                                  await deleteCatalogItem(item.id);
+                                } catch (err) {
+                                  setErrorMsg(err instanceof Error ? err.message : "Could not delete item.");
+                                }
+                              }}
                               className="glass-subtle rounded-lg p-1.5 text-slate-500 hover:text-red-600"
                               title="Delete item"
                             >

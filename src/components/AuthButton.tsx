@@ -32,6 +32,7 @@ export function AuthButton() {
     const supabase = createClient();
     await supabase.auth.signOut();
     setUser(null);
+    window.location.href = "/login";
   }
 
   if (loading) {
@@ -42,10 +43,10 @@ export function AuthButton() {
     return (
       <div className="flex items-center gap-2">
         <Link
-          href="/dashboard"
+          href="/"
           className="rounded-full bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-700"
         >
-          Dashboard
+          Order Desk
         </Link>
         <button
           onClick={handleSignOut}

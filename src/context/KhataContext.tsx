@@ -1,6 +1,8 @@
 "use client";
 
-import React, { createContext, useContext, useState } from "react";
+import React, { createContext, useContext, useEffect, useState } from "react";
+import type { AuthChangeEvent, Session, User } from "@supabase/supabase-js";
+import { createClient } from "@/lib/supabase/client";
 import {
   CatalogItem,
   ChatMessage,
@@ -15,6 +17,7 @@ import {
   INITIAL_DELIVERIES,
   INITIAL_MEMORIES,
   INITIAL_MESSAGES,
+  SHOP_NAME,
 } from "@/lib/mockData";
 import {
   confirmOrderRemote,
@@ -26,6 +29,7 @@ import {
 } from "@/lib/api";
 
 interface KhataContextValue {
+  shopName: string;
   catalog: CatalogItem[];
   customers: Customer[];
   messages: ChatMessage[];
@@ -71,11 +75,33 @@ function nowLabel(): string {
 }
 
 function todayISO(): string {
-  return new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function resolveShopName(user: User | null): string {
+  const meta = user?.user_metadata as Record<string, unknown> | undefined;
+  const fromShop =
+    typeof meta?.shop_name === "string" ? meta.shop_name.trim() : "";
+  if (fromShop) return fromShop;
+
+  const fromFullName =
+    typeof meta?.full_name === "string" ? meta.full_name.trim() : "";
+  if (fromFullName) return fromFullName;
+
+  const fromEmail =
+    typeof user?.email === "string" ? user.email.split("@")[0].trim() : "";
+  if (fromEmail) return fromEmail;
+
+  return SHOP_NAME;
 }
 
 export function KhataProvider({ children }: { children: React.ReactNode }) {
   const backendConfigured = hasConfiguredBackend();
+  const [shopName, setShopName] = useState<string>(SHOP_NAME);
   const [useLiveApi, setUseLiveApi] = useState<boolean>(backendConfigured);
   const [catalog, setCatalog] = useState<CatalogItem[]>(INITIAL_CATALOG);
   const [customers, setCustomers] = useState<Customer[]>(INITIAL_CUSTOMERS);
@@ -85,6 +111,38 @@ export function KhataProvider({ children }: { children: React.ReactNode }) {
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>(
     INITIAL_CUSTOMERS[0].id
   );
+
+  useEffect(() => {
+    let active = true;
+    let unsubscribe: (() => void) | undefined;
+
+    try {
+      const supabase = createClient();
+
+      supabase.auth
+        .getUser()
+        .then(({ data }: { data: { user: User | null } }) => {
+          if (active) setShopName(resolveShopName(data.user));
+        })
+        .catch(() => {
+          if (active) setShopName(SHOP_NAME);
+        });
+
+      const { data: listener } = supabase.auth.onAuthStateChange(
+        (_event: AuthChangeEvent, session: Session | null) => {
+          if (active) setShopName(resolveShopName(session?.user ?? null));
+        }
+      );
+      unsubscribe = () => listener.subscription.unsubscribe();
+    } catch {
+      setShopName(SHOP_NAME);
+    }
+
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
+  }, []);
 
   const addCatalogItem: KhataContextValue["addCatalogItem"] = async (item) => {
     const newItem: CatalogItem = {
@@ -135,22 +193,45 @@ export function KhataProvider({ children }: { children: React.ReactNode }) {
     paidAmount,
     slot,
   }) => {
-    if (useLiveApi && backendConfigured) {
-      await confirmOrderRemote({ customerId, rawMessage, items, total, paidAmount });
-    }
-    const dueAdded = Math.max(0, total - paidAmount);
-    const summary = items.map((i) => `${i.qty} ${i.name}`).join(", ");
-    const date = todayISO();
-
     const customer = customers.find((c) => c.id === customerId);
     if (!customer) return;
+
+    const safeTotal = Math.max(0, Number.isFinite(total) ? Math.round(total) : 0);
+    const safePaid = Math.max(0, Number.isFinite(paidAmount) ? Math.round(paidAmount) : 0);
+    const currentAdvance = customer.advanceAmount ?? 0;
+    const advanceApplied = Math.min(currentAdvance, safeTotal);
+    const netBill = safeTotal - advanceApplied;
+    const dueAdded = Math.max(0, netBill - safePaid);
+    const excessPayment = Math.max(0, safePaid - netBill);
+    const appliedToOldDue = Math.min(customer.dueAmount, excessPayment);
+    const extraAdvance = excessPayment - appliedToOldDue;
+    const newDue = customer.dueAmount - appliedToOldDue + dueAdded;
+    const newAdvance = currentAdvance - advanceApplied + extraAdvance;
+
+    if (useLiveApi && backendConfigured) {
+      await confirmOrderRemote({
+        customerId,
+        rawMessage,
+        items,
+        catalog,
+        total: safeTotal,
+        paidAmount: safePaid,
+        advanceApplied,
+        newDue,
+        newAdvance,
+      });
+    }
+
+    const summary = items.map((i) => `${i.qty} ${i.name}`).join(", ");
+    const date = todayISO();
 
     setCustomers((prev) =>
       prev.map((c) =>
         c.id === customerId
           ? {
               ...c,
-              dueAmount: c.dueAmount + dueAdded,
+              dueAmount: newDue,
+              advanceAmount: newAdvance,
               lastOrderDate: date,
               lastItems: items,
               usualNote: summary,
@@ -166,8 +247,9 @@ export function KhataProvider({ children }: { children: React.ReactNode }) {
         customerName: customer.name,
         lane: customer.lane,
         itemsSummary: summary,
-        total,
-        paidAmount,
+        total: safeTotal,
+        paidAmount: safePaid,
+        advanceApplied,
         dueAdded,
         slot,
         status: "pending",
@@ -176,13 +258,24 @@ export function KhataProvider({ children }: { children: React.ReactNode }) {
       ...prev,
     ]);
 
+    const advanceNote =
+      advanceApplied > 0 ? ` Advance adjusted: ₹${advanceApplied}.` : "";
+    const oldDueNote =
+      appliedToOldDue > 0 ? ` ₹${appliedToOldDue} applied to previous due.` : "";
+    const outcomeNote =
+      dueAdded > 0
+        ? ` ₹${dueAdded} added to khata.`
+        : extraAdvance > 0
+        ? ` ₹${extraAdvance} saved as advance (total advance: ₹${newAdvance}).`
+        : " Paid in full.";
+
     setMemories((prev) => [
       {
         id: `mem-${Date.now()}`,
         customerId,
         category: "order",
         date,
-        text: `Ordered ${summary} (Total ₹${total}). Paid ₹${paidAmount}, ₹${dueAdded} added to khata.`,
+        text: `Ordered ${summary} (Total ₹${safeTotal}).${advanceNote} Paid ₹${safePaid}.${oldDueNote}${outcomeNote}`,
       },
       ...prev,
     ]);
@@ -191,8 +284,16 @@ export function KhataProvider({ children }: { children: React.ReactNode }) {
       customerId,
       sender: "system",
       channel: "whatsapp",
-      text: `Order confirmed (₹${total} at shop rates). Paid ₹${paidAmount}${
-        dueAdded > 0 ? ` · ₹${dueAdded} added to Khata` : " · Paid in full"
+      text: `Order confirmed (₹${safeTotal} at shop rates).${
+        advanceApplied > 0 ? ` Advance adjusted: ₹${advanceApplied} ·` : ""
+      } Paid ₹${safePaid}${
+        appliedToOldDue > 0 ? ` · ₹${appliedToOldDue} applied to old due` : ""
+      }${
+        dueAdded > 0
+          ? ` · ₹${dueAdded} added to Khata`
+          : extraAdvance > 0
+          ? ` · ₹${extraAdvance} saved as advance`
+          : " · Paid in full"
       }. Saved to Geniffy space ${customer.spaceId}.`,
     });
   };
@@ -203,17 +304,54 @@ export function KhataProvider({ children }: { children: React.ReactNode }) {
     method,
     note,
   }) => {
-    if (useLiveApi && backendConfigured) {
-      await recordPaymentRemote({ customerId, amount, method, note });
+    const cleanAmount = Number.isFinite(amount) ? Math.round(amount) : 0;
+    if (cleanAmount <= 0) {
+      throw new Error("Payment amount must be greater than ₹0.");
     }
-    const date = todayISO();
+
     const customer = customers.find((c) => c.id === customerId);
     if (!customer) return;
-    const newDue = Math.max(0, customer.dueAmount - amount);
+
+    const currentAdvance = customer.advanceAmount ?? 0;
+    const appliedToDue = Math.min(customer.dueAmount, cleanAmount);
+    const newDue = customer.dueAmount - appliedToDue;
+    const extraAdvance = cleanAmount - appliedToDue;
+    const newAdvance = currentAdvance + extraAdvance;
+
+    if (useLiveApi && backendConfigured) {
+      await recordPaymentRemote({
+        customerId,
+        amount: cleanAmount,
+        method,
+        note,
+        newDue,
+        newAdvance,
+      });
+    }
+
+    const date = todayISO();
 
     setCustomers((prev) =>
-      prev.map((c) => (c.id === customerId ? { ...c, dueAmount: newDue } : c))
+      prev.map((c) =>
+        c.id === customerId
+          ? { ...c, dueAmount: newDue, advanceAmount: newAdvance }
+          : c
+      )
     );
+
+    const paymentType =
+      customer.dueAmount === 0
+        ? "Advance payment"
+        : newDue > 0
+        ? "Partial payment"
+        : extraAdvance > 0
+        ? "Payment + advance"
+        : "Full payment";
+
+    const balanceDetail =
+      extraAdvance > 0
+        ? `Remaining due: ₹0. ₹${extraAdvance} saved as advance (total advance: ₹${newAdvance}).`
+        : `Remaining due: ₹${newDue}.`;
 
     setMemories((prev) => [
       {
@@ -221,7 +359,7 @@ export function KhataProvider({ children }: { children: React.ReactNode }) {
         customerId,
         category: "payment",
         date,
-        text: `Payment received: ₹${amount} via ${method}. ${note || "Khata updated via correct()"}. Remaining due: ₹${newDue}.`,
+        text: `${paymentType} received: ₹${cleanAmount} via ${method}. ${note || "Khata updated via correct()"}. ${balanceDetail}`,
       },
       ...prev,
     ]);
@@ -230,7 +368,7 @@ export function KhataProvider({ children }: { children: React.ReactNode }) {
       customerId,
       sender: "system",
       channel: "whatsapp",
-      text: `Payment of ₹${amount} (${method}) recorded via Geniffy correct(). Remaining due: ₹${newDue}.`,
+      text: `${paymentType} of ₹${cleanAmount} (${method}) recorded via Geniffy correct(). ${balanceDetail}`,
     });
   };
 
@@ -255,7 +393,7 @@ export function KhataProvider({ children }: { children: React.ReactNode }) {
     setCustomers((prev) =>
       prev.map((c) =>
         c.id === customerId
-          ? { ...c, dueAmount: 0, usualNote: "Memory cleared", lastItems: [] }
+          ? { ...c, dueAmount: 0, advanceAmount: 0, usualNote: "Memory cleared", lastItems: [] }
           : c
       )
     );
@@ -273,6 +411,7 @@ export function KhataProvider({ children }: { children: React.ReactNode }) {
   return (
     <KhataContext.Provider
       value={{
+        shopName,
         catalog,
         customers,
         messages,

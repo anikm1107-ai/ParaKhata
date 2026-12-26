@@ -121,6 +121,7 @@ export const INITIAL_CUSTOMERS: Customer[] = [
     language: "bn",
     spaceId: `${SHOP_ID}_cust_ananya`,
     dueAmount: 450,
+    advanceAmount: 0,
     usualNote: "2 kg Gobindobhog rice, 1 L Kachi Ghani mustard oil, 500 g musur dal",
     lastOrderDate: "2026-12-12",
     lastItems: [
@@ -138,6 +139,7 @@ export const INITIAL_CUSTOMERS: Customer[] = [
     language: "en",
     spaceId: `${SHOP_ID}_cust_subrata`,
     dueAmount: 1200,
+    advanceAmount: 0,
     usualNote: "5 kg Aashirvaad atta, 2 kg sugar, 1 kg chana dal; pays on Fridays",
     lastOrderDate: "2026-12-11",
     lastItems: [
@@ -154,6 +156,7 @@ export const INITIAL_CUSTOMERS: Customer[] = [
     language: "bn",
     spaceId: `${SHOP_ID}_cust_rina`,
     dueAmount: 0,
+    advanceAmount: 0,
     usualNote: "Home-kitchen regular: low-spice garam masala, 2 L mustard oil, 1 kg paneer",
     lastOrderDate: "2026-12-14",
     lastItems: [
@@ -169,6 +172,7 @@ export const INITIAL_CUSTOMERS: Customer[] = [
     language: "banglish",
     spaceId: `${SHOP_ID}_cust_debashis`,
     dueAmount: 310,
+    advanceAmount: 0,
     usualNote: "1 kg Miniket rice, 500 g mug dal, 2 packets Marie biscuits",
     lastOrderDate: "2026-12-13",
     lastItems: [

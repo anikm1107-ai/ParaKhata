@@ -10,6 +10,7 @@ export default function MemoryInspectorPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState("");
   const [confirmForget, setConfirmForget] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const activeCustomer =
     customers.find((c) => c.id === selectedId) || customers[0];
@@ -59,6 +60,12 @@ export default function MemoryInspectorPage() {
         </div>
       </div>
 
+      {errorMsg && (
+        <div className="rounded-2xl border border-red-300/70 bg-red-100/70 px-4 py-2.5 text-xs font-semibold text-red-800">
+          {errorMsg}
+        </div>
+      )}
+
       {confirmForget && activeCustomer && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-red-300/70 bg-red-100/65 p-4 backdrop-blur-xl">
           <div className="flex items-center gap-2 text-sm text-red-950">
@@ -80,8 +87,13 @@ export default function MemoryInspectorPage() {
             <button
               type="button"
               onClick={async () => {
-                await forgetCustomer(activeCustomer.id);
-                setConfirmForget(false);
+                setErrorMsg(null);
+                try {
+                  await forgetCustomer(activeCustomer.id);
+                  setConfirmForget(false);
+                } catch (err) {
+                  setErrorMsg(err instanceof Error ? err.message : "Could not forget space.");
+                }
               }}
               className="rounded-xl bg-red-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-red-700"
             >
@@ -140,8 +152,13 @@ export default function MemoryInspectorPage() {
                     <button
                       type="button"
                       onClick={async () => {
-                        await correctMemory(m.customerId, m.id, editValue);
-                        setEditingId(null);
+                        setErrorMsg(null);
+                        try {
+                          await correctMemory(m.customerId, m.id, editValue);
+                          setEditingId(null);
+                        } catch (err) {
+                          setErrorMsg(err instanceof Error ? err.message : "Could not update memory.");
+                        }
                       }}
                       className="inline-flex items-center gap-1 rounded-xl bg-gradient-to-r from-indigo-600 to-sky-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm"
                     >

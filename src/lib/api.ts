@@ -5,7 +5,7 @@ import {
   OrderDraft,
   OrderItem,
 } from "@/types/khata";
-import { SHOP_ID } from "./mockData";
+import { SHOP_ID, SHOP_NAME } from "./mockData";
 
 export const API_BASE_URL = (process.env.NEXT_PUBLIC_API_BASE_URL || "").replace(/\/$/, "");
 
@@ -73,13 +73,32 @@ export function findCatalogItem(
     if (byId) return byId;
   }
   const needle = nameOrId.toLowerCase().trim();
-  return catalog.find(
-    (c) =>
-      c.name.toLowerCase() === needle ||
-      c.name.toLowerCase().includes(needle) ||
-      needle.includes(c.name.toLowerCase()) ||
-      c.aliases.some((a) => needle.includes(a.toLowerCase()))
+  if (!needle) return undefined;
+
+  // 1. Exact name match
+  const exactName = catalog.find((c) => c.name.toLowerCase() === needle);
+  if (exactName) return exactName;
+
+  // 2. Exact alias match
+  const exactAlias = catalog.find((c) =>
+    c.aliases.some((a) => a.toLowerCase().trim() === needle)
   );
+  if (exactAlias) return exactAlias;
+
+  // 3. Longest partial name/alias match (avoids "dal" overriding "Sona Mug Dal")
+  let bestMatch: CatalogItem | undefined;
+  let bestLen = 0;
+  for (const c of catalog) {
+    const candidates = [c.name.toLowerCase(), ...c.aliases.map((a) => a.toLowerCase().trim())];
+    for (const cand of candidates) {
+      if (cand.length < 2) continue;
+      if ((needle.includes(cand) || cand.includes(needle)) && cand.length > bestLen) {
+        bestMatch = c;
+        bestLen = cand.length;
+      }
+    }
+  }
+  return bestMatch;
 }
 
 /**
@@ -132,9 +151,12 @@ export async function draftOrderFromMessage(
         catalog,
       }),
     });
-    const pricedItems = remoteDraft.items.map((it) => applyShopkeeperRate(it, catalog));
+    const pricedItems = (remoteDraft.items || []).map((it) =>
+      applyShopkeeperRate(it, catalog)
+    );
     return {
       ...remoteDraft,
+      detectedIntent: remoteDraft.detectedIntent === "payment" ? "payment" : "order",
       items: pricedItems,
       total: pricedItems.reduce((sum, it) => sum + it.price, 0),
     };
@@ -149,54 +171,21 @@ export async function draftOrderFromMessage(
       ? customerMems.map((m) => `[${m.date}] (${m.category}) ${m.text}`).join(" • ")
       : "Nothing is known about this customer yet.";
 
-  // Detect payment intent
-  const paymentMatch = normalizedMsg.match(
-    /(?:paid|পেমেন্ট|দিয়েছি|upi|cash)[^0-9₹]*₹?\s*(\d+)/i
-  );
-  if (
-    paymentMatch &&
-    !lower.includes("same") &&
-    !lower.includes("kg") &&
-    !normalizedMsg.includes("আগের")
-  ) {
-    const amt = Number(paymentMatch[1]);
-    return {
-      briefing: briefingLines,
-      flaggedDue: customer.dueAmount,
-      items: [],
-      total: 0,
-      suggestedNote: `Detected payment of ₹${amt}. Confirming will call Geniffy correct() and reduce due.`,
-      detectedIntent: "payment",
-      suggestedPaymentAmount: amt,
-    };
-  }
-
   const isRepeat =
     lower.includes("same") ||
     lower.includes("usual") ||
     lower.includes("last") ||
     normalizedMsg.includes("আগের");
 
-  // Re-price repeat items live against the shopkeeper's current Rate Card
-  const items: OrderItem[] = isRepeat
-    ? customer.lastItems.map((it) => applyShopkeeperRate(it, catalog))
-    : [];
-
   // Match any mentioned catalog items in the message text
+  const mentionedItems: Array<{ cat: CatalogItem; qtyLabel: string; hasExplicitQty: boolean }> = [];
   for (const cat of catalog) {
     if (!cat.inStock) continue;
-    const keywords = [cat.name.toLowerCase(), ...cat.aliases.map((a) => a.toLowerCase())];
-    const matchedKeyword = keywords.find((kw) => kw.length >= 2 && lower.includes(kw));
+    const keywords = [cat.name.toLowerCase(), ...cat.aliases.map((a) => a.toLowerCase())]
+      .filter((kw) => kw.length >= 2)
+      .sort((a, b) => b.length - a.length);
+    const matchedKeyword = keywords.find((kw) => lower.includes(kw));
     if (!matchedKeyword) continue;
-
-    const alreadyPresent = items.some((i) => i.catalogItemId === cat.id);
-    const explicitAdd =
-      lower.includes("plus") ||
-      lower.includes("extra") ||
-      lower.includes("add") ||
-      normalizedMsg.includes("সাথে") ||
-      normalizedMsg.includes("আরও");
-    if (alreadyPresent && !explicitAdd) continue;
 
     const escapedKw = matchedKeyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const qtyRegex = new RegExp(
@@ -218,6 +207,41 @@ export async function draftOrderFromMessage(
           : rawUnit;
       qtyLabel = `${num} ${mappedUnit}`;
     }
+    mentionedItems.push({ cat, qtyLabel, hasExplicitQty: Boolean(m) });
+  }
+
+  // Detect pure payment intent only when no repeat order or catalog items were mentioned
+  const paymentMatch = normalizedMsg.match(
+    /(?:paid|পেমেন্ট|দিয়েছি|upi|cash)[^0-9₹]*₹?\s*(\d+)/i
+  );
+  if (paymentMatch && !isRepeat && mentionedItems.length === 0) {
+    const amt = Number(paymentMatch[1]);
+    return {
+      briefing: briefingLines,
+      flaggedDue: customer.dueAmount,
+      items: [],
+      total: 0,
+      suggestedNote: `Detected payment of ₹${amt}. Confirming will call Geniffy correct() and reduce due.`,
+      detectedIntent: "payment",
+      suggestedPaymentAmount: amt,
+    };
+  }
+
+  // Re-price repeat items live against the shopkeeper's current Rate Card
+  const items: OrderItem[] = isRepeat
+    ? customer.lastItems.map((it) => applyShopkeeperRate(it, catalog))
+    : [];
+
+  const explicitAdd =
+    lower.includes("plus") ||
+    lower.includes("extra") ||
+    lower.includes("add") ||
+    normalizedMsg.includes("সাথে") ||
+    normalizedMsg.includes("আরও");
+
+  for (const { cat, qtyLabel, hasExplicitQty } of mentionedItems) {
+    const alreadyPresent = items.some((i) => i.catalogItemId === cat.id);
+    if (alreadyPresent && !(explicitAdd && hasExplicitQty)) continue;
 
     items.push(
       applyShopkeeperRate(
@@ -240,6 +264,8 @@ export async function draftOrderFromMessage(
   const dueMsg =
     customer.dueAmount > 0
       ? `Previous due of ₹${customer.dueAmount} flagged from memory.`
+      : (customer.advanceAmount ?? 0) > 0
+      ? `Advance credit of ₹${customer.advanceAmount} available to adjust.`
       : "No pending dues.";
 
   return {
@@ -258,8 +284,12 @@ export async function confirmOrderRemote(payload: {
   customerId: string;
   rawMessage: string;
   items: OrderItem[];
+  catalog?: CatalogItem[];
   total: number;
   paidAmount: number;
+  advanceApplied?: number;
+  newDue?: number;
+  newAdvance?: number;
   promisedDate?: string;
 }): Promise<void> {
   if (!hasConfiguredBackend()) return;
@@ -274,6 +304,8 @@ export async function recordPaymentRemote(payload: {
   amount: number;
   method: string;
   note: string;
+  newDue?: number;
+  newAdvance?: number;
 }): Promise<void> {
   if (!hasConfiguredBackend()) return;
   await apiFetch("/api/payments", {
@@ -288,7 +320,11 @@ export async function syncCatalogItemRemote(
   itemId?: string
 ): Promise<void> {
   if (!hasConfiguredBackend()) return;
-  const path = itemId ? `/api/catalog/${itemId}` : "/api/catalog";
+  const basePath = itemId ? `/api/catalog/${itemId}` : "/api/catalog";
+  const path =
+    method === "DELETE"
+      ? `${basePath}?shopId=${encodeURIComponent(SHOP_ID)}`
+      : basePath;
   await apiFetch(path, {
     method,
     body: method === "DELETE" ? undefined : JSON.stringify({ shopId: SHOP_ID, ...item }),
@@ -316,14 +352,16 @@ export async function forgetCustomerRemote(customerId: string): Promise<void> {
 
 export function buildReminderDraft(
   customer: Customer,
-  lang: "en" | "bn" | "banglish"
+  lang: "en" | "bn" | "banglish",
+  shopName?: string
 ): string {
   const amt = customer.dueAmount;
+  const displayShop = shopName?.trim() || SHOP_NAME;
   if (lang === "bn") {
-    return `নমস্কার ${customer.name}, মা তারা কিরানা থেকে বলছি। আপনার ${customer.lastOrderDate}-এর অর্ডারের ₹${amt} বাকি আছে। সুবিধা মতো UPI বা ক্যাশে পরিশোধ করে দিলে খুব উপকার হয়। ধন্যবাদ!`;
+    return `নমস্কার ${customer.name}, ${displayShop} থেকে বলছি। আপনার ${customer.lastOrderDate}-এর অর্ডারের ₹${amt} বাকি আছে। সুবিধা মতো UPI বা ক্যাশে পরিশোধ করে দিলে খুব উপকার হয়। ধন্যবাদ!`;
   }
   if (lang === "banglish") {
-    return `Nomoshkar ${customer.name}, Ma Tara Kirana theke bolchi. Apnar ${customer.lastOrderDate} er order er ₹${amt} baki ache. Subidha moto UPI ba cash e diye dile khub bhalo hoy. Dhonyobad!`;
+    return `Nomoshkar ${customer.name}, ${displayShop} theke bolchi. Apnar ${customer.lastOrderDate} er order er ₹${amt} baki ache. Subidha moto UPI ba cash e diye dile khub bhalo hoy. Dhonyobad!`;
   }
-  return `Hello ${customer.name}, greetings from Ma Tara Kirana. Just a gentle reminder that ₹${amt} is pending on your khata from your ${customer.lastOrderDate} order. You can clear it via UPI or cash on your next delivery. Thank you!`;
+  return `Hello ${customer.name}, greetings from ${displayShop}. Just a gentle reminder that ₹${amt} is pending on your khata from your ${customer.lastOrderDate} order. You can clear it via UPI or cash on your next delivery. Thank you!`;
 }

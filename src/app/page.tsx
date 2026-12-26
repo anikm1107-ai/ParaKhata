@@ -59,7 +59,6 @@ export default function OrderDeskPage() {
     (m) => m.customerId === activeCustomer.id
   );
 
-  // Load "Customer confirmed the bill..." memories from Geniffy for this customer
   const loadConfirmedMemories = async (customerId: string) => {
     if (!useLiveApi) return;
     try {
@@ -68,17 +67,27 @@ export default function OrderDeskPage() {
       );
       if (!res.ok) return;
       const data = await res.json();
-      const texts = (data.memories || [])
-        .filter(
-          (m: any) =>
-            m.labels?.type === "customer_confirmed" ||
-            m.category === "customer_confirmed" ||
-            (typeof m.text === "string" &&
-              m.text.includes("Customer confirmed"))
-        )
-        .map((m: any) =>
-          typeof m.text === "string" ? m.text : String(m.text)
-        );
+      const raw = data.memories;
+      let texts: string[] = [];
+      if (Array.isArray(raw)) {
+        texts = raw
+          .filter(
+            (m: any) =>
+              m?.labels?.type === "customer_confirmed" ||
+              m?.category === "customer_confirmed" ||
+              (typeof m?.text === "string" &&
+                m.text.includes("Customer confirmed"))
+          )
+          .map((m: any) =>
+            typeof m?.text === "string" ? m.text : String(m?.text ?? "")
+          )
+          .filter(Boolean);
+      } else if (typeof raw === "string") {
+        texts = raw
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter((line) => line.includes("Customer confirmed"));
+      }
       setConfirmedMemories(texts);
     } catch {
       // ignore polling errors
@@ -121,10 +130,12 @@ export default function OrderDeskPage() {
       );
       setDraft(result);
       setDraftItems(result.items);
+      const availableAdvance = activeCustomer.advanceAmount ?? 0;
+      const netAfterAdvance = Math.max(0, result.total - availableAdvance);
       setPaidNow(
         result.detectedIntent === "payment"
           ? result.suggestedPaymentAmount || activeCustomer.dueAmount
-          : Math.round(result.total / 2)
+          : Math.round(netAfterAdvance / 2)
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Could not draft order.");
@@ -176,8 +187,19 @@ export default function OrderDeskPage() {
     );
   };
 
+  const inStockCatalog = catalog.filter((c) => c.inStock);
+
+  useEffect(() => {
+    if (!inStockCatalog.some((c) => c.id === selectedAddCatalogId)) {
+      setSelectedAddCatalogId(inStockCatalog[0]?.id || "");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [catalog]);
+
   const handleAddFromCatalog = () => {
-    const cat = catalog.find((c) => c.id === selectedAddCatalogId) || catalog[0];
+    const cat =
+      inStockCatalog.find((c) => c.id === selectedAddCatalogId) ||
+      inStockCatalog[0];
     if (!cat) return;
     setDraftItems((prev) => [
       ...prev,
@@ -193,31 +215,54 @@ export default function OrderDeskPage() {
     0
   );
   const hasUnlisted = draftItems.some((it) => it.priceSource === "unlisted");
+  const availableAdvance = activeCustomer.advanceAmount ?? 0;
+  const advanceApplied = Math.min(availableAdvance, draftTotal);
+  const netPayable = draftTotal - advanceApplied;
+  const safePaidNow = Math.max(0, Number.isFinite(paidNow) ? paidNow : 0);
+  const excessOrderPay = Math.max(0, safePaidNow - netPayable);
+  const appliedToOldDue = Math.min(activeCustomer.dueAmount, excessOrderPay);
+  const projectedDue =
+    activeCustomer.dueAmount - appliedToOldDue + Math.max(0, netPayable - safePaidNow);
+  const projectedAdvance =
+    availableAdvance - advanceApplied + (excessOrderPay - appliedToOldDue);
 
   const handleConfirm = async () => {
     if (!draft) return;
-    if (draft.detectedIntent === "payment") {
-      await recordPayment({
-        customerId: activeCustomer.id,
-        amount: paidNow,
-        method: "UPI",
-        note: lastSentMessage,
-      });
-    } else {
-      await confirmOrder({
-        customerId: activeCustomer.id,
-        rawMessage: lastSentMessage,
-        items: draftItems,
-        total: draftTotal,
-        paidAmount: paidNow,
-        slot: deliverySlot,
-      });
-    }
-    setDraft(null);
-    setDraftItems([]);
+    setErrorMsg(null);
+    try {
+      if (draft.detectedIntent === "payment") {
+        if (!Number.isFinite(paidNow) || paidNow <= 0) {
+          setErrorMsg("Enter a valid payment amount greater than ₹0.");
+          return;
+        }
+        await recordPayment({
+          customerId: activeCustomer.id,
+          amount: Math.round(paidNow),
+          method: "UPI",
+          note: lastSentMessage,
+        });
+      } else {
+        if (!Number.isFinite(paidNow) || paidNow < 0) {
+          setErrorMsg("Paid Now cannot be negative.");
+          return;
+        }
+        await confirmOrder({
+          customerId: activeCustomer.id,
+          rawMessage: lastSentMessage,
+          items: draftItems,
+          total: draftTotal,
+          paidAmount: Math.round(paidNow),
+          slot: deliverySlot,
+        });
+      }
+      setDraft(null);
+      setDraftItems([]);
 
-    // Refresh confirmed memories after confirming (WhatsApp reply may arrive soon)
-    loadConfirmedMemories(activeCustomer.id);
+      // Refresh confirmed memories after confirming (WhatsApp reply may arrive soon)
+      loadConfirmedMemories(activeCustomer.id);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Could not save changes.");
+    }
   };
 
   return (
@@ -259,6 +304,7 @@ export default function OrderDeskPage() {
           <div className="space-y-2">
             {customers.map((c) => {
               const selected = c.id === activeCustomer.id;
+              const advance = c.advanceAmount ?? 0;
               return (
                 <button
                   key={c.id}
@@ -280,6 +326,10 @@ export default function OrderDeskPage() {
                     {c.dueAmount > 0 ? (
                       <span className="rounded-full border border-amber-300/60 bg-amber-100/80 px-2 py-0.5 text-[11px] font-bold text-amber-950">
                         ₹{c.dueAmount} due
+                      </span>
+                    ) : advance > 0 ? (
+                      <span className="rounded-full border border-indigo-300/60 bg-indigo-100/80 px-2 py-0.5 text-[11px] font-bold text-indigo-950">
+                        ₹{advance} adv
                       </span>
                     ) : (
                       <span className="rounded-full border border-emerald-300/60 bg-emerald-100/80 px-2 py-0.5 text-[11px] font-semibold text-emerald-900">
@@ -336,7 +386,7 @@ export default function OrderDeskPage() {
               </div>
             ))}
 
-            {/* WhatsApp YES confirmation bubbles (from Geniffy customer_confirmed memories) */}
+            {/* WhatsApp YES confirmation bubbles */}
             {confirmedMemories.map((text, idx) => (
               <div key={`confirmed-${idx}`} className="flex justify-end">
                 <div className="max-w-[85%] rounded-2xl rounded-tr-xs border border-emerald-300/70 bg-emerald-50/85 px-3.5 py-2.5 text-sm text-emerald-950 shadow-xs backdrop-blur-md">
@@ -472,6 +522,18 @@ export default function OrderDeskPage() {
                 </div>
               )}
 
+              {/* Available Advance Banner */}
+              {availableAdvance > 0 && draft.detectedIntent === "order" && (
+                <div className="rounded-2xl border border-indigo-300/70 bg-indigo-100/65 p-3 text-xs text-indigo-950 backdrop-blur-md">
+                  <p className="font-bold">
+                    Advance Balance Available: ₹{availableAdvance}
+                  </p>
+                  <p className="text-indigo-900">
+                    ₹{advanceApplied} will be auto-adjusted against this order.
+                  </p>
+                </div>
+              )}
+
               {/* Drafted Items (Locked to Shopkeeper Rates) */}
               {draft.detectedIntent === "order" ? (
                 <>
@@ -531,7 +593,6 @@ export default function OrderDeskPage() {
                       </div>
                     ))}
 
-                    {/* Add another item strictly from shopkeeper's Rate Card */}
                     <div className="flex items-center gap-1.5 pt-1">
                       <select
                         value={selectedAddCatalogId}
@@ -575,6 +636,7 @@ export default function OrderDeskPage() {
                       </span>
                       <input
                         type="number"
+                        min="0"
                         value={paidNow}
                         onChange={(e) => setPaidNow(Number(e.target.value))}
                         className="glass-input mt-1 w-full rounded-xl px-2.5 py-1.5 text-sm font-semibold"
@@ -593,18 +655,37 @@ export default function OrderDeskPage() {
                     </label>
                   </div>
 
-                  <div className="glass-subtle flex items-center justify-between rounded-xl px-3 py-2 text-xs">
-                    <span>
-                      Order Total: <strong>₹{draftTotal}</strong>
-                    </span>
-                    <span>
-                      New Khata Due:{" "}
-                      <strong className="text-amber-900">
-                        ₹
-                        {activeCustomer.dueAmount +
-                          Math.max(0, draftTotal - paidNow)}
-                      </strong>
-                    </span>
+                  <div className="glass-subtle space-y-1 rounded-xl px-3 py-2 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span>
+                        Order Total: <strong>₹{draftTotal}</strong>
+                      </span>
+                      {advanceApplied > 0 && (
+                        <span className="text-indigo-800">
+                          Advance Applied: <strong>-₹{advanceApplied}</strong>
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span>
+                        Net Payable: <strong>₹{netPayable}</strong>
+                      </span>
+                      {projectedAdvance > 0 ? (
+                        <span>
+                          Advance Left:{" "}
+                          <strong className="text-indigo-800">
+                            ₹{projectedAdvance}
+                          </strong>
+                        </span>
+                      ) : (
+                        <span>
+                          New Khata Due:{" "}
+                          <strong className="text-amber-900">
+                            ₹{projectedDue}
+                          </strong>
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </>
               ) : (
@@ -618,11 +699,17 @@ export default function OrderDeskPage() {
                     </span>
                     <input
                       type="number"
+                      min="1"
                       value={paidNow}
                       onChange={(e) => setPaidNow(Number(e.target.value))}
                       className="glass-input mt-1 w-full rounded-xl px-2.5 py-1.5 text-sm font-bold"
                     />
                   </label>
+                  {safePaidNow > activeCustomer.dueAmount && (
+                    <p className="text-[11px] font-medium text-indigo-900">
+                      ₹{safePaidNow - activeCustomer.dueAmount} over due will be saved as advance.
+                    </p>
+                  )}
                 </div>
               )}
 
