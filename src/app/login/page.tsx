@@ -38,8 +38,8 @@ export default function LoginPage() {
       setError(error.message);
       return;
     }
-   const next = new URLSearchParams(window.location.search).get("next") || "/";
-router.push(next);
+  const next = new URLSearchParams(window.location.search).get("next") || "/";
+window.location.href = next;
   }
 
   async function handleRegister(e: React.FormEvent) {
@@ -122,7 +122,7 @@ router.push(next);
       return;
     }
   const next = new URLSearchParams(window.location.search).get("next") || "/";
-router.push(next);
+window.location.href = next;
   }
 
   async function handleForgot(e: React.FormEvent) {
