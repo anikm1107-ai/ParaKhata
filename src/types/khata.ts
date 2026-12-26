@@ -27,6 +27,7 @@ export interface Customer {
   language: LanguageCode;
   spaceId: string;
   dueAmount: number;
+  advanceAmount: number;
   usualNote: string;
   lastOrderDate: string;
   lastItems: OrderItem[];
@@ -59,6 +60,7 @@ export interface DeliveryEntry {
   itemsSummary: string;
   total: number;
   paidAmount: number;
+  advanceApplied?: number;
   dueAdded: number;
   slot: string;
   status: "pending" | "out" | "delivered";

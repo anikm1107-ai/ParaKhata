@@ -1,6 +1,7 @@
 from dotenv import load_dotenv
 load_dotenv()
 
+<<<<<<< HEAD
 import os
 from datetime import date, datetime, timezone
 from fastapi import FastAPI, Request
@@ -9,6 +10,14 @@ from pydantic import BaseModel
 from memory import recall, remember, correct, context_for_inspector, forget_customer
 from llm import draft_order, validate_and_reprice
 from database import get_customers, get_customer_phone, find_customer_by_phone
+=======
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+from memory import recall, remember, correct, context_for_inspector, forget_customer
+from llm import draft_order
+from database import get_customers, update_customer_balance
+>>>>>>> aaf5c33639ecd6fe5692870039864a8acae4bd25
 
 app = FastAPI()
 
@@ -22,9 +31,12 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+<<<<<<< HEAD
 VERIFY_TOKEN = os.environ.get("WHATSAPP_VERIFY_TOKEN", "parakhata_verify")
 DEFAULT_SHOP_ID = "shop_matara_kirana"
 
+=======
+>>>>>>> aaf5c33639ecd6fe5692870039864a8acae4bd25
 
 class DraftRequest(BaseModel):
     shopId: str
@@ -49,6 +61,7 @@ def confirm(body: dict):
     shop_id = body["shopId"]
     customer_id = body["customerId"]
     items = body.get("items") or []
+<<<<<<< HEAD
     catalog = body.get("catalog") or []
     paid = body.get("paidAmount") or 0
 
@@ -60,6 +73,19 @@ def confirm(body: dict):
 
     total = sum(i.get("price", 0) for i in repriced)
     due = max(total - paid, 0)
+=======
+    total = body.get("total")
+    if total is None:
+        total = sum(i.get("price", 0) for i in items)
+    paid = max(0, body.get("paidAmount") or 0)
+    advance_applied = max(0, body.get("advanceApplied") or 0)
+    net_bill = max(total - advance_applied, 0)
+    due_added = max(net_bill - paid, 0)
+    new_due = body.get("newDue")
+    if new_due is None:
+        new_due = due_added
+    new_advance = max(0, body.get("newAdvance") or 0)
+>>>>>>> aaf5c33639ecd6fe5692870039864a8acae4bd25
 
     timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
@@ -68,7 +94,10 @@ def confirm(body: dict):
         for i in repriced
     ) or "no items"
 
+    advance_part = f" Advance adjusted: ₹{advance_applied}." if advance_applied > 0 else ""
+    extra_adv_part = f" Advance balance: ₹{new_advance}." if new_advance > 0 else ""
     summary = (
+<<<<<<< HEAD
         f"[v1] Bill confirmed on {timestamp}. "
         f"Items: {item_text}. "
         f"Total ₹{total}. Paid ₹{paid}. Due ₹{due}. "
@@ -166,14 +195,58 @@ def customer_confirm(body: dict):
         labels={"type": "customer_confirmed"}
     )
     return {"ok": True}
+=======
+        f"Ordered {item_text}. Total ₹{total}.{advance_part} "
+        f"Paid ₹{paid}. ₹{due_added} added to khata (total due: ₹{new_due}).{extra_adv_part}"
+    )
+    remember(shop_id, customer_id, summary, labels={"type": "order_confirmed"})
+    persisted = update_customer_balance(shop_id, customer_id, new_due, new_advance)
+
+    return {
+        "ok": True,
+        "newDue": new_due,
+        "newAdvance": new_advance,
+        "persisted": persisted,
+    }
+>>>>>>> aaf5c33639ecd6fe5692870039864a8acae4bd25
 
 
 @app.post("/api/payments")
 def payment(body: dict):
     shop_id = body["shopId"]
     customer_id = body["customerId"]
-    remember(shop_id, customer_id, f"Payment received: ₹{body.get('amount')} via {body.get('method')}.", labels={"type": "payment"})
-    return {"ok": True, "newDue": 0}
+    amount = body.get("amount")
+    if amount is None or isinstance(amount, bool) or not isinstance(amount, (int, float)) or amount <= 0:
+        raise HTTPException(status_code=400, detail="Payment amount must be greater than 0.")
+
+    method = body.get("method") or "UPI"
+    note = (body.get("note") or "").strip()
+    new_due = body.get("newDue")
+    new_advance = max(0, body.get("newAdvance") or 0)
+
+    parts = [f"Payment received: ₹{amount} via {method}."]
+    if note:
+        parts.append(f"Note: {note}.")
+    if new_due is not None:
+        parts.append(f"Remaining due: ₹{max(0, new_due)}.")
+    if new_advance > 0:
+        parts.append(f"Advance balance: ₹{new_advance}.")
+
+    remember(shop_id, customer_id, " ".join(parts), labels={"type": "payment"})
+
+    persisted = False
+    if new_due is not None:
+        persisted = update_customer_balance(
+            shop_id, customer_id, max(0, new_due), new_advance
+        )
+
+    return {
+        "ok": True,
+        "newDue": max(0, new_due) if new_due is not None else 0,
+        "newAdvance": new_advance,
+        "persisted": persisted,
+    }
+
 
 
 @app.get("/api/memory/{customer_id}")
