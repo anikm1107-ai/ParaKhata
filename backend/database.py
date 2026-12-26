@@ -66,11 +66,40 @@ def get_customers(shop_id: str) -> list[dict]:
     return MOCK_CUSTOMERS
 
 
+def get_customer_due(shop_id: str, customer_id: str) -> float:
+    """Return the current due_amount for a customer (DB first, then mock fallback)."""
+    try:
+        res = (
+            supabase.table("customers")
+            .select("due_amount")
+            .eq("owner_id", shop_id)
+            .eq("id", customer_id)
+            .execute()
+        )
+        if res.data:
+            return float(res.data[0].get("due_amount") or 0)
+    except Exception:
+        pass
+    for c in MOCK_CUSTOMERS:
+        if c["id"] == customer_id:
+            return float(c.get("due_amount") or 0)
+    return 0.0
+
+
 def get_customer_phone(shop_id: str, customer_id: str) -> str | None:
     """Return the phone number for a customer, used when sending the bill summary."""
-    res = supabase.table("customers").select("phone").eq("id", customer_id).execute()
-    if res.data:
-        return res.data[0].get("phone")
+    try:
+        res = (
+            supabase.table("customers")
+            .select("phone")
+            .eq("owner_id", shop_id)
+            .eq("id", customer_id)
+            .execute()
+        )
+        if res.data:
+            return res.data[0].get("phone")
+    except Exception:
+        pass
     for c in MOCK_CUSTOMERS:
         if c["id"] == customer_id:
             return c.get("phone")

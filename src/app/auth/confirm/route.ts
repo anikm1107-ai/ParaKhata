@@ -2,12 +2,20 @@ import { type EmailOtpType } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 
+function sanitizeNext(raw: string | null, fallback: string): string {
+  if (!raw || !raw.startsWith("/") || raw.startsWith("//")) {
+    return fallback;
+  }
+  return raw;
+}
+
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const token_hash = searchParams.get("token_hash");
   const type = searchParams.get("type") as EmailOtpType | null;
   const code = searchParams.get("code");
-  const next = searchParams.get("next") ?? (type === "recovery" ? "/auth/reset" : "/dashboard");
+  const fallback = type === "recovery" ? "/auth/reset" : "/";
+  const next = sanitizeNext(searchParams.get("next"), fallback);
 
   const supabase = await createClient();
 

@@ -182,6 +182,10 @@ export default function DailyRunSheetPage() {
             </span>
           </div>
 
+          {partialError && !partialId && (
+            <p className="mb-3 text-xs font-medium text-red-700">{partialError}</p>
+          )}
+
           {dueCustomers.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-emerald-300/70 bg-emerald-100/45 p-6 text-center text-sm font-medium text-emerald-900 backdrop-blur-md">
               All customer dues are settled for today!
@@ -217,6 +221,7 @@ export default function DailyRunSheetPage() {
                           disabled={settlingId === c.id}
                           onClick={async () => {
                             setSettlingId(c.id);
+                            setPartialError(null);
                             try {
                               await recordPayment({
                                 customerId: c.id,
@@ -225,6 +230,10 @@ export default function DailyRunSheetPage() {
                                 note: "Cleared from Daily Run Sheet",
                               });
                               if (partialId === c.id) setPartialId(null);
+                            } catch (err) {
+                              setPartialError(
+                                err instanceof Error ? err.message : "Could not record payment."
+                              );
                             } finally {
                               setSettlingId(null);
                             }

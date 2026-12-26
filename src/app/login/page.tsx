@@ -20,6 +20,12 @@ export default function LoginPage() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
+  function getSafeNext() {
+    const raw = new URLSearchParams(window.location.search).get("next");
+    if (!raw || !raw.startsWith("/") || raw.startsWith("//")) return "/";
+    return raw;
+  }
+
   function resetMessages() {
     setMessage("");
     setError("");
@@ -38,8 +44,7 @@ export default function LoginPage() {
       setError(error.message);
       return;
     }
-  const next = new URLSearchParams(window.location.search).get("next") || "/";
-window.location.href = next;
+    window.location.href = getSafeNext();
   }
 
   async function handleRegister(e: React.FormEvent) {
@@ -61,7 +66,7 @@ window.location.href = next;
             options: {
         data: { full_name: name },
         emailRedirectTo: `${window.location.origin}/auth/confirm?next=${encodeURIComponent(
-          new URLSearchParams(window.location.search).get("next") || "/"
+          getSafeNext()
         )}`,
       },
     });
@@ -121,8 +126,7 @@ window.location.href = next;
       setError(error.message);
       return;
     }
-  const next = new URLSearchParams(window.location.search).get("next") || "/";
-window.location.href = next;
+    window.location.href = getSafeNext();
   }
 
   async function handleForgot(e: React.FormEvent) {

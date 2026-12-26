@@ -5,8 +5,9 @@ import os
 from datetime import date, datetime, timezone
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
-from memory import recall, remember, correct, context_for_inspector, forget_customer
+from memory import recall, remember, correct, context_for_inspector, forget_customer, space_id_for
 from llm import draft_order, validate_and_reprice
 from database import (
     get_customers,
@@ -29,6 +30,9 @@ app.add_middleware(
 
 VERIFY_TOKEN = os.environ.get("WHATSAPP_VERIFY_TOKEN", "parakhata_verify")
 DEFAULT_SHOP_ID = "shop_matara_kirana"
+
+# In-memory catalog cache per shop so Rate Card CRUD works without requiring a new Supabase table
+_CATALOG_STORE: dict[str, dict[str, dict]] = {}
 
 
 class DraftRequest(BaseModel):
@@ -139,6 +143,10 @@ def amend_order(customer_id: str, body: dict):
 
     total = sum(i.get("price", 0) for i in repriced)
     due = max(total - paid, 0)
+    new_due = body.get("newDue")
+    if new_due is None:
+        new_due = due
+    new_advance = max(0, body.get("newAdvance") or 0)
     timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
     item_text = ", ".join(
@@ -148,7 +156,7 @@ def amend_order(customer_id: str, body: dict):
 
     new_text = (
         f"[v{version}] Bill amended on {timestamp} ({reason}). "
-        f"Items: {item_text}. Total ₹{total}. Paid ₹{paid}. Due ₹{due}."
+        f"Items: {item_text}. Total ₹{total}. Paid ₹{paid}. Due ₹{new_due}."
     )
 
     if memory_id:
@@ -163,13 +171,17 @@ def amend_order(customer_id: str, body: dict):
         "timestamp": timestamp,
     })
 
+    persisted = update_customer_balance(shop_id, customer_id, max(0, new_due), new_advance)
+
     return {
         "ok": True,
-        "newDue": due,
+        "newDue": max(0, new_due),
+        "newAdvance": new_advance,
         "total": total,
         "version": version,
         "timestamp": timestamp,
         "priceDiscrepancies": discrepancies,
+        "persisted": persisted,
     }
 
 
@@ -225,12 +237,65 @@ def payment(body: dict):
 
 @app.get("/api/memory/{customer_id}")
 def get_memory(customer_id: str, shopId: str):
-    return {"spaceId": f"shop_{shopId}_cust_{customer_id}", "memories": context_for_inspector(shopId, customer_id)}
+    return {
+        "spaceId": space_id_for(shopId, customer_id),
+        "memories": context_for_inspector(shopId, customer_id),
+    }
+
+
+@app.patch("/api/memory/{customer_id}/{memory_id}")
+def patch_memory(customer_id: str, memory_id: str, body: dict):
+    shop_id = body.get("shopId") or DEFAULT_SHOP_ID
+    new_text = (body.get("text") or "").strip()
+    if not new_text:
+        raise HTTPException(status_code=400, detail="Updated memory text cannot be empty.")
+
+    try:
+        parsed_id = int(memory_id)
+    except ValueError:
+        # Demo/local memory IDs like "mem-1" aren't integer Geniffy IDs; append as a correction note
+        remember(shop_id, customer_id, new_text, labels={"type": "memory_corrected"})
+        return {"ok": True}
+
+    correct(shop_id, customer_id, parsed_id, new_text)
+    return {"ok": True}
 
 
 @app.delete("/api/memory/{customer_id}")
 def delete_memory(customer_id: str, shopId: str):
     forget_customer(shopId, customer_id)
+    return {"ok": True}
+
+
+@app.get("/api/catalog")
+def get_catalog(shopId: str = DEFAULT_SHOP_ID):
+    return {"items": list(_CATALOG_STORE.get(shopId, {}).values())}
+
+
+@app.post("/api/catalog")
+def create_catalog_item(body: dict):
+    shop_id = body.get("shopId") or DEFAULT_SHOP_ID
+    item_id = body.get("id")
+    if not item_id:
+        raise HTTPException(status_code=400, detail="Catalog item id is required.")
+    item = {k: v for k, v in body.items() if k != "shopId"}
+    _CATALOG_STORE.setdefault(shop_id, {})[item_id] = item
+    return {"ok": True, "item": item}
+
+
+@app.patch("/api/catalog/{item_id}")
+def update_catalog_item(item_id: str, body: dict):
+    shop_id = body.get("shopId") or DEFAULT_SHOP_ID
+    patch = {k: v for k, v in body.items() if k != "shopId"}
+    existing = _CATALOG_STORE.setdefault(shop_id, {}).get(item_id, {"id": item_id})
+    existing.update(patch)
+    _CATALOG_STORE[shop_id][item_id] = existing
+    return {"ok": True, "item": existing}
+
+
+@app.delete("/api/catalog/{item_id}")
+def delete_catalog_item(item_id: str, shopId: str = DEFAULT_SHOP_ID):
+    _CATALOG_STORE.get(shopId, {}).pop(item_id, None)
     return {"ok": True}
 
 
@@ -248,9 +313,9 @@ async def whatsapp_verify(request: Request):
     mode = params.get("hub.mode")
     token = params.get("hub.verify_token")
     challenge = params.get("hub.challenge")
-    if mode == "subscribe" and token == VERIFY_TOKEN:
-        return int(challenge)
-    return {"error": "verification failed"}
+    if mode == "subscribe" and token == VERIFY_TOKEN and challenge is not None:
+        return PlainTextResponse(content=challenge)
+    raise HTTPException(status_code=403, detail="verification failed")
 
 
 @app.post("/api/whatsapp/webhook")
@@ -269,8 +334,9 @@ async def whatsapp_receive(request: Request):
         if text == "YES":
             customer = find_customer_by_phone(from_phone)
             if customer:
+                shop_id = customer.get("owner_id") or DEFAULT_SHOP_ID
                 remember(
-                    DEFAULT_SHOP_ID,
+                    shop_id,
                     customer["id"],
                     f"✅ Customer confirmed the bill via WhatsApp on {date.today()}.",
                     labels={"type": "customer_confirmed"},

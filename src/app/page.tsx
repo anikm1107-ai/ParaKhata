@@ -67,17 +67,27 @@ export default function OrderDeskPage() {
       );
       if (!res.ok) return;
       const data = await res.json();
-      const texts = (data.memories || [])
-        .filter(
-          (m: any) =>
-            m.labels?.type === "customer_confirmed" ||
-            m.category === "customer_confirmed" ||
-            (typeof m.text === "string" &&
-              m.text.includes("Customer confirmed"))
-        )
-        .map((m: any) =>
-          typeof m.text === "string" ? m.text : String(m.text)
-        );
+      const raw = data.memories;
+      let texts: string[] = [];
+      if (Array.isArray(raw)) {
+        texts = raw
+          .filter(
+            (m: any) =>
+              m?.labels?.type === "customer_confirmed" ||
+              m?.category === "customer_confirmed" ||
+              (typeof m?.text === "string" &&
+                m.text.includes("Customer confirmed"))
+          )
+          .map((m: any) =>
+            typeof m?.text === "string" ? m.text : String(m?.text ?? "")
+          )
+          .filter(Boolean);
+      } else if (typeof raw === "string") {
+        texts = raw
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter((line) => line.includes("Customer confirmed"));
+      }
       setConfirmedMemories(texts);
     } catch {
       // ignore polling errors
@@ -177,8 +187,19 @@ export default function OrderDeskPage() {
     );
   };
 
+  const inStockCatalog = catalog.filter((c) => c.inStock);
+
+  useEffect(() => {
+    if (!inStockCatalog.some((c) => c.id === selectedAddCatalogId)) {
+      setSelectedAddCatalogId(inStockCatalog[0]?.id || "");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [catalog]);
+
   const handleAddFromCatalog = () => {
-    const cat = catalog.find((c) => c.id === selectedAddCatalogId) || catalog[0];
+    const cat =
+      inStockCatalog.find((c) => c.id === selectedAddCatalogId) ||
+      inStockCatalog[0];
     if (!cat) return;
     setDraftItems((prev) => [
       ...prev,

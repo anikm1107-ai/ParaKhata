@@ -30,8 +30,8 @@ export default function ResetPasswordPage() {
       setError(error.message);
       return;
     }
-    setMessage("Password updated. Redirecting to sign in…");
-    setTimeout(() => router.push("/login"), 1500);
+    setMessage("Password updated. Redirecting…");
+    setTimeout(() => router.push("/"), 1500);
   }
 
   return (

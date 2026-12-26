@@ -34,6 +34,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     resetDemoData,
   } = useKhata();
 
+  if (pathname.startsWith("/login") || pathname.startsWith("/auth")) {
+    return <>{children}</>;
+  }
+
   const totalDue = customers.reduce((sum, c) => sum + c.dueAmount, 0);
 
   return (
