@@ -80,14 +80,13 @@ def confirm(body: dict):
         "timestamp": timestamp,
     })
 
-    # Send the bill summary to the customer via WhatsApp (if phone exists)
+    # Bill summary placeholder — friend plugs real WhatsApp send here later
     phone = get_customer_phone(shop_id, customer_id)
     if phone:
-        try:
-            from whatsapp import send_bill_summary
-            send_bill_summary(phone, item_text, total, paid, due)
-        except Exception as e:
-            print(f"[whatsapp] send failed: {e}")
+        print(
+            f"[WHATSAPP pending] would send bill to {phone}: "
+            f"{item_text} | Total ₹{total} | Paid ₹{paid} | Due ₹{due}"
+        )
 
     return {
         "ok": True,
@@ -106,7 +105,7 @@ def amend_order(customer_id: str, body: dict):
     Calls Geniffy correct() so the earlier note stays in history.
     """
     shop_id = body["shopId"]
-    memory_id = body.get("memoryId")        # memory ID of the previous version (optional)
+    memory_id = body.get("memoryId")
     new_items = body.get("items") or []
     catalog = body.get("catalog") or []
     paid = body.get("paidAmount") or 0
@@ -138,7 +137,6 @@ def amend_order(customer_id: str, body: dict):
         except Exception as e:
             print(f"[amend] correct failed: {e}")
 
-    # Also record an explicit version entry so the trail is clear in the Memory Inspector
     remember(shop_id, customer_id, new_text, labels={
         "type": "order_amended",
         "version": str(version),
@@ -162,7 +160,7 @@ def customer_confirm(body: dict):
     total = body.get("total", 0)
     remember(
         shop_id, customer_id,
-        f"Customer confirmed the bill of ₹{total} via WhatsApp on {body.get('date', '')}.",
+        f"✅ Customer confirmed the bill of ₹{total} via WhatsApp on {body.get('date', '')}.",
         labels={"type": "customer_confirmed"}
     )
     return {"ok": True}
@@ -225,7 +223,7 @@ async def whatsapp_receive(request: Request):
                 remember(
                     DEFAULT_SHOP_ID,
                     customer["id"],
-                    f"Customer confirmed the bill via WhatsApp on {date.today()}.",
+                    f"✅ Customer confirmed the bill via WhatsApp on {date.today()}.",
                     labels={"type": "customer_confirmed"},
                 )
     except (KeyError, IndexError):
